@@ -55,7 +55,7 @@ jobs:
 
     steps:
       - name: Azure login (SDK Infrastructure, federated OIDC)
-        uses: azure/login@v2
+        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1
         with:
           client-id:       ${{ secrets.AZURESDK_CLIENT_ID }}
           tenant-id:       ${{ secrets.AZURESDK_TENANT_ID }}
@@ -73,7 +73,7 @@ jobs:
           echo "pat=${pat}" >> "$GITHUB_OUTPUT"
 
       - name: Azure login (BAMI tenant, federated OIDC)
-        uses: azure/login@v2
+        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1
         with:
           client-id:       ${{ secrets.BAMI_CLIENT_ID }}
           tenant-id:       ${{ secrets.BAMI_TENANT_ID }}
@@ -103,7 +103,7 @@ jobs:
           echo "PR base ref: ${{ steps.pr.outputs.base_ref }}"
 
       - name: Checkout PR head
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: ${{ steps.pr.outputs.owner }}/${{ steps.pr.outputs.repo }}
           ref: ${{ steps.pr.outputs.head_sha }}
@@ -111,7 +111,7 @@ jobs:
           path: azure-powershell
 
       - name: Set up .NET
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
           dotnet-version: |
             6.0.x
@@ -243,17 +243,8 @@ jobs:
           echo "selected=${selected}" >> "$GITHUB_OUTPUT"
           exit 0
 
-      - name: Upload test artifacts
-        if: always() && steps.detect.outputs.has_tests == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: live-test-ps-pr-${{ inputs.pr_number }}
-          path: test-output/
-          if-no-files-found: warn
-          retention-days: 14
-
       - name: Build PR comment body
-        if: always() && inputs.post_comment == true
+        if: always()
         id: body
         env:
           HAS_TESTS: ${{ steps.detect.outputs.has_tests }}
@@ -281,7 +272,7 @@ jobs:
               echo
               echo "**Workflow run:** ${RUN_URL}"
               echo
-              echo "_Posted by [agent-assist](https://github.com/Azure/issue-sentinel/blob/main/.github/workflows/live-test-powershell.yml) PowerShell live-test workflow._"
+              echo "_Posted by the [X Engineering Agent](https://github.com/Azure/issue-sentinel/blob/main/.github/workflows/live-test-powershell.yml) PowerShell live-test workflow._"
             } > comment.md
             echo "path=comment.md" >> "$GITHUB_OUTPUT"
             exit 0
@@ -323,9 +314,40 @@ jobs:
             echo
             echo "</details>"
             echo
-            echo "_Posted by [agent-assist](https://github.com/Azure/issue-sentinel/blob/main/.github/workflows/live-test-powershell.yml) PowerShell live-test workflow._"
+            echo "_Posted by the [X Engineering Agent](https://github.com/Azure/issue-sentinel/blob/main/.github/workflows/live-test-powershell.yml) PowerShell live-test workflow._"
           } > comment.md
           echo "path=comment.md" >> "$GITHUB_OUTPUT"
+
+      - name: Write live-test summary for the agent report
+        if: always() && steps.body.outputs.path != ''
+        run: |
+          set -euo pipefail
+          mkdir -p test-output
+          python3 - "${{ steps.body.outputs.path }}" test-output/live-test-summary.md <<'PY'
+          import re, sys
+          lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+          if lines and lines[0].startswith("## "):
+              lines = lines[1:]
+          lines = [l for l in lines if not l.startswith("_Posted by the ")]
+          text = "\n".join(lines).strip()
+          text = re.sub("[\u2139\u23ed\u23f3\u26a0\u2705\u274c]\ufe0f? ?", "", text)
+          open(sys.argv[2], "w", encoding="utf-8").write(text + "\n")
+          PY
+
+      - name: Upload test artifacts
+        if: always() && steps.detect.outputs.has_tests == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: live-test-ps-pr-${{ inputs.pr_number }}
+          path: test-output/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Check out live-test comment helper
+        if: always() && inputs.post_comment == true
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: issue-sentinel
 
       - name: Post comment back to PR
         if: always() && inputs.post_comment == true
@@ -333,9 +355,8 @@ jobs:
           GH_TOKEN: ${{ steps.kv.outputs.pat }}
         run: |
           set -euo pipefail
-          gh api -X POST \
-            "repos/${PR_REPO}/issues/${PR_NUMBER}/comments" \
-            -F body=@${{ steps.body.outputs.path }} >/dev/null
+          python3 issue-sentinel/scripts/post_live_test_comment.py \
+            "${{ steps.body.outputs.path }}"
           echo "Comment posted to ${PR_REPO}#${PR_NUMBER}"
 
       - name: Set workflow conclusion
